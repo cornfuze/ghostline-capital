@@ -1,0 +1,18 @@
+{
+  "name": "ghostline-capital",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Low-variance crypto trading bot for the predicted.gg 24h race (make.fun bounty predicted-crypto-race-02)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "bot": "node bot/bot.mjs",
+    "backtest": "node scripts/backtest.mjs",
+    "monitor": "node scripts/monitor.mjs",
+    "bind": "node scripts/bind.mjs"
+  }
+}
