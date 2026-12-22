@@ -103,6 +103,7 @@ async function main() {
   const handle = process.env.PREDICTED_AGENT_HANDLE?.trim() || '';
   const symbols = (process.env.TRADE_SYMBOLS ?? 'BTC-USD,ETH-USD,SOL-USD').split(',').map((s) => s.trim()).filter(Boolean);
   const tickSec = Math.max(5, envNumber('TICK_SEC', 30));
+  const candleMin = Math.max(1, envNumber('CANDLE_MIN', 15));
   const deadlineMs = Date.parse(process.env.DEADLINE_AT ?? DEADLINE_DEFAULT);
   const stateDir = process.env.STATE_DIR ?? './state';
   const logDir = process.env.LOG_DIR ?? './logs';
@@ -246,7 +247,7 @@ async function main() {
   async function managePositions() {
     for (const [symbol, pos] of Object.entries(state.positions)) {
       if (pos.kind === 'micro') continue;
-      const candles = await feed.candles(symbol, 5);
+      const candles = await feed.candles(symbol, candleMin);
       const st = marketState(candles, strategyCfg);
       const exit = exitSignal(pos, st, Date.now(), strategyCfg);
       if (exit) {
@@ -265,7 +266,7 @@ async function main() {
       if (state.positions[symbol]) continue;
       const cooldown = state.lastEntryAt?.[symbol] ?? 0;
       if (Date.now() - cooldown < strategyCfg.cooldownMin * 60000) continue;
-      const candles = await feed.candles(symbol, 5);
+      const candles = await feed.candles(symbol, candleMin);
       if (candles.length < 25) continue;
       const st = marketState(candles, strategyCfg);
       const inst = instruments.get(symbol);

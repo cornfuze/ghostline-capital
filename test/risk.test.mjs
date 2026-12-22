@@ -21,13 +21,13 @@ test('governor stops entries after the loss stop and asks to flatten', () => {
   assert.equal(decision.flatten, true);
 });
 
-test('governor shrinks size after the soft profit lock and stops at the hard one', () => {
+test('governor locks a small profit by flattening and stopping', () => {
   const state = { startEquity: 100000, feesPaid: 0 };
-  const soft = governor({ equity: 100100, state });
-  assert.equal(soft.allowEntries, true);
-  assert.equal(soft.sizeMultiplier, DEFAULT_RISK.shrinkFromLock);
-  const hard = governor({ equity: 100200, state });
-  assert.equal(hard.allowEntries, false);
+  const locked = governor({ equity: 100090, state });
+  assert.equal(locked.allowEntries, false);
+  assert.equal(locked.flatten, true);
+  const normal = governor({ equity: 100050, state });
+  assert.equal(normal.allowEntries, true);
 });
 
 test('governor stops entries when the fee budget is spent or lanes are full', () => {

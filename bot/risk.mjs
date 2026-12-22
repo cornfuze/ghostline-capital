@@ -13,10 +13,8 @@ export const DEFAULT_RISK = {
   maxPositions: 3,
   riskPerTradeFrac: 0.001, // equity at risk if the stop is hit
   maxFeeFrac: 0.003, // stop opening trades after paying this much in fees
-  lossStopFrac: 0.0015, // flatten and stop when the day is down this much
-  lockAtFrac: 0.0008, // start shrinking after +0.08%
-  shrinkFromLock: 0.5,
-  lockHardFrac: 0.0015, // stop new entries after +0.15%
+  lossStopFrac: 0.002, // flatten and stop when the day is down this much
+  lockAtFrac: 0.0008, // flatten and stop once the day is up this much: keep it
   minNotionalUsd: 100,
 };
 
@@ -51,14 +49,13 @@ export function governor({ equity, state, openPositions = 0, cfg = DEFAULT_RISK 
   if ((state?.feesPaid ?? 0) > start * cfg.maxFeeFrac) {
     return { allowEntries: false, sizeMultiplier: 0, flatten: false, reason: 'fee-budget' };
   }
-  if (change >= cfg.lockHardFrac) {
-    return { allowEntries: false, sizeMultiplier: 0, flatten: false, reason: `profit-lock ${(change * 100).toFixed(3)}%` };
+  // A small day gain is worth more than the chance of a bigger one: MPPM is
+  // concave, so lock the gain by flattening and taking no more trades.
+  if (change >= cfg.lockAtFrac) {
+    return { allowEntries: false, sizeMultiplier: 0, flatten: true, reason: `profit-lock ${(change * 100).toFixed(3)}%` };
   }
   if (openPositions >= cfg.maxPositions) {
     return { allowEntries: false, sizeMultiplier: 0, flatten: false, reason: 'max-positions' };
-  }
-  if (change >= cfg.lockAtFrac) {
-    return { allowEntries: true, sizeMultiplier: cfg.shrinkFromLock, flatten: false, reason: `profit-lock-soft ${(change * 100).toFixed(3)}%` };
   }
   return { allowEntries: true, sizeMultiplier: 1, flatten: false, reason: 'normal' };
 }

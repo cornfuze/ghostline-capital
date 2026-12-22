@@ -30,14 +30,14 @@ export const DEFAULT_STRATEGY = {
   minAtrPct: 0.00015,
   maxAtrPct: 0.012,
   // position management, in ATR multiples
-  stopLossAtr: 1.5,
-  takeProfitAtr: 3.0,
-  trailingAfterR: 0.75,
-  trailingAtr: 1.2,
+  stopLossAtr: 2.0,
+  takeProfitAtr: 4.0,
+  trailingAfterR: 1.0,
+  trailingAtr: 1.5,
   // give a trade this long to work, then leave
-  timeStopMin: 240,
+  timeStopMin: 480,
   // one entry per symbol per cooldown
-  cooldownMin: 30,
+  cooldownMin: 60,
 };
 
 /** Summarise a candle series into the market state the signals read. */
