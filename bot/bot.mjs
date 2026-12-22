@@ -109,6 +109,7 @@ async function main() {
   const logDir = process.env.LOG_DIR ?? './logs';
   const warmupEnabled = process.env.WARMUP !== '0';
   const flattenOnly = process.env.FLATTEN_ONLY === '1';
+  const readOnly = process.env.READ_ONLY === '1';
   mkdirSync(stateDir, { recursive: true });
   const log = logger(logDir);
   const feed = createFeed();
@@ -387,6 +388,11 @@ async function main() {
 
     if (phase === 'over') {
       log.say('race window is over; nothing more to do');
+      return false;
+    }
+    if (readOnly) {
+      log.say(`read-only: equity=${account?.equity} positions=${livePositions.size} gates=${JSON.stringify(state.gates ?? null)}`);
+      saveState(stateDir, state);
       return false;
     }
 
