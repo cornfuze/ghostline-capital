@@ -179,6 +179,11 @@ async function main() {
   async function closePosition(symbol, reason) {
     const pos = state.positions[symbol];
     if (!pos) return;
+    if (pos.exiting) {
+      // Retry only when the earlier exit had time to fill and the position is still there.
+      if (Date.now() - (pos.exitedAt ?? 0) < 60000) return;
+      pos.exiting = false;
+    }
     const live = livePositions.get(symbol);
     const qty = roundQty(Math.abs(Number(live?.qty ?? pos.qty)), instruments.get(symbol)?.qty_increment ?? '0.000001');
     if (!(qty > 0)) {
@@ -196,8 +201,11 @@ async function main() {
       time_in_force: 'gtc',
     };
     await place(order, `exit:${reason}`);
+    // Keep the position in state until the venue shows it gone: deleting it now
+    // would let the next tick adopt the still-open position and sell it again.
+    pos.exiting = true;
+    pos.exitedAt = Date.now();
     state.trades.push({ symbol, side: pos.side, entry: pos.entryPrice, exitReason: reason, openedAt: pos.openedAt, closedAt: Date.now() });
-    delete state.positions[symbol];
   }
 
   async function warmupTick() {
@@ -247,7 +255,7 @@ async function main() {
 
   async function managePositions() {
     for (const [symbol, pos] of Object.entries(state.positions)) {
-      if (pos.kind === 'micro') continue;
+      if (pos.kind === 'micro' || pos.exiting) continue;
       const candles = await feed.candles(symbol, candleMin);
       const st = marketState(candles, strategyCfg);
       const exit = exitSignal(pos, st, Date.now(), strategyCfg);
@@ -265,6 +273,7 @@ async function main() {
     if (phase !== 'trade' || !gov.allowEntries) return;
     for (const symbol of symbols) {
       if (state.positions[symbol]) continue;
+      if (state.micro?.symbol === symbol) continue; // never mix with the warm-up leg
       const cooldown = state.lastEntryAt?.[symbol] ?? 0;
       if (Date.now() - cooldown < strategyCfg.cooldownMin * 60000) continue;
       const candles = await feed.candles(symbol, candleMin);
@@ -346,6 +355,7 @@ async function main() {
     }
     // Sync the real fill price back into a strategy position once the venue shows it.
     for (const [symbol, pos] of Object.entries(state.positions)) {
+      if (pos.exiting) continue;
       const live = livePositions.get(symbol);
       if (!live || Number(live.qty) === 0 || pos.venueSynced) continue;
       const avg = Number(live.avg_cost);
@@ -414,11 +424,11 @@ async function main() {
         await closePosition(symbol, 'deadline-flatten');
       }
     } else if (phase === 'no-new-trades') {
+      // Finish an open warm-up pair, but never start a new one this close to the end.
       if (state.micro) {
-        // finish the micro pair so no position stays open
         state.micro.openedAt = 0;
+        await warmupTick();
       }
-      await warmupTick();
     } else {
       await warmupTick();
       await entryTick(phase, gov);
