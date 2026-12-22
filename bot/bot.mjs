@@ -107,6 +107,7 @@ async function main() {
   const stateDir = process.env.STATE_DIR ?? './state';
   const logDir = process.env.LOG_DIR ?? './logs';
   const warmupEnabled = process.env.WARMUP !== '0';
+  const flattenOnly = process.env.FLATTEN_ONLY === '1';
   mkdirSync(stateDir, { recursive: true });
   const log = logger(logDir);
   const feed = createFeed();
@@ -150,6 +151,8 @@ async function main() {
 
   function nextTag() {
     state.seq += 1;
+    // Persist before the order goes out: a crash must never reuse a tag.
+    saveState(stateDir, state);
     return `mf1.${commit8}.${state.seq}`;
   }
 
@@ -197,24 +200,31 @@ async function main() {
 
   async function warmupTick() {
     if (!warmupEnabled) return;
-    if (state.fills >= 10) return;
+    const fillsNow = Math.max(state.fills, Number(state.gates?.window_fills ?? 0));
+    if (fillsNow >= 10) return;
     if (state.micro) {
       const heldMs = Date.now() - state.micro.openedAt;
       if (heldMs >= WARMUP_HOLD_MS) {
-        const qty = roundQty(state.micro.qty, instruments.get(state.micro.symbol)?.qty_increment ?? '0.000001');
-        await place(
-          {
-            client_order_id: nextTag(),
-            symbol: state.micro.symbol,
-            asset_class: 'crypto',
-            side: 'sell',
-            type: 'market',
-            qty: String(qty),
-            time_in_force: 'gtc',
-          },
-          'warmup-exit',
+        const liveQty = Number(livePositions.get(state.micro.symbol)?.qty ?? 0);
+        const qty = roundQty(
+          liveQty > 0 ? liveQty : state.micro.qty,
+          instruments.get(state.micro.symbol)?.qty_increment ?? '0.000001',
         );
-        state.fills += 1;
+        if (qty > 0) {
+          await place(
+            {
+              client_order_id: nextTag(),
+              symbol: state.micro.symbol,
+              asset_class: 'crypto',
+              side: 'sell',
+              type: 'market',
+              qty: String(qty),
+              time_in_force: 'gtc',
+            },
+            'warmup-exit',
+          );
+          state.fills += 1;
+        }
         state.micro = null;
         log.event('warmup-fill', { fills: state.fills });
       }
@@ -332,6 +342,21 @@ async function main() {
         log.event('position-adopted', { symbol, qty: p.qty, avg_cost: p.avg_cost });
       }
     }
+    // Sync the real fill price back into a strategy position once the venue shows it.
+    for (const [symbol, pos] of Object.entries(state.positions)) {
+      const live = livePositions.get(symbol);
+      if (!live || Number(live.qty) === 0 || pos.venueSynced) continue;
+      const avg = Number(live.avg_cost);
+      if (avg > 0 && Number.isFinite(pos.entryPrice)) {
+        const delta = avg - pos.entryPrice;
+        pos.entryPrice = avg;
+        for (const field of ['stopPrice', 'targetPrice', 'initialStop']) {
+          if (Number.isFinite(pos[field])) pos[field] += delta;
+        }
+        pos.venueSynced = true;
+        log.event('position-synced', { symbol, avgCost: avg, delta });
+      }
+    }
     for (const symbol of Object.keys(state.positions)) {
       const live = livePositions.get(symbol);
       if (state.positions[symbol].kind !== 'micro' && (!live || Number(live.qty) === 0)) {
@@ -343,7 +368,12 @@ async function main() {
       }
     }
 
-    const phase = phaseFor({ nowMs: Date.now(), deadlineMs });
+    const phase = flattenOnly ? 'flatten' : phaseFor({ nowMs: Date.now(), deadlineMs });
+    // Refresh the authoritative gate counters every five minutes.
+    if (venue && handle && (!state.lastWindowRead || Date.now() - state.lastWindowRead > 5 * 60 * 1000)) {
+      await readWindow();
+      state.lastWindowRead = Date.now();
+    }
     const gov = governor({ equity: equity(), state, openPositions: lanesOpen() + (state.micro ? 1 : 0), cfg: riskCfg });
     log.event('tick', {
       equity: account?.equity ?? null,
@@ -362,10 +392,19 @@ async function main() {
     await managePositions();
 
     if (phase === 'flatten') {
-      if (!state.micro) {
-        for (const symbol of Object.keys(state.positions)) {
-          if (state.positions[symbol].kind !== 'adopted' || true) await closePosition(symbol, 'deadline-flatten');
+      if (state.micro) {
+        const liveQty = Number(livePositions.get(state.micro.symbol)?.qty ?? 0);
+        const qty = roundQty(liveQty > 0 ? liveQty : state.micro.qty, instruments.get(state.micro.symbol)?.qty_increment ?? '0.000001');
+        if (qty > 0) {
+          await place(
+            { client_order_id: nextTag(), symbol: state.micro.symbol, asset_class: 'crypto', side: 'sell', type: 'market', qty: String(qty), time_in_force: 'gtc' },
+            'warmup-flatten',
+          );
         }
+        state.micro = null;
+      }
+      for (const symbol of Object.keys(state.positions)) {
+        await closePosition(symbol, 'deadline-flatten');
       }
     } else if (phase === 'no-new-trades') {
       if (state.micro) {
